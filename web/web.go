@@ -143,7 +143,6 @@ func tabs(r *http.Request, active string) string {
 	}
 	return `<div class="tabs">` +
 		item("live", "/", "nav.live") +
-		item("recordings", "/recordings", "nav.recordings") +
 		item("stats", "/stats", "nav.stats") +
 		item("logs", "/logs", "nav.logs") +
 		item("setup", "/setup", "nav.setup") +
@@ -577,7 +576,6 @@ func handlePlayer(w http.ResponseWriter, r *http.Request) {
 	jsT, _ := json.Marshal(map[string]string{
 		"saving":        T(lang, "live.saving"),
 		"downloaded":    T(lang, "live.downloaded"),
-		"savedServer":   T(lang, "live.savedServer"),
 		"saveFail":      T(lang, "live.saveFail"),
 		"saveErr":       T(lang, "live.saveErr"),
 		"switchFail":    T(lang, "live.switchFail"),
@@ -666,18 +664,34 @@ func liveToolbarHTML(lang string) string {
 func liveSaveJS() string {
 	return `
 document.getElementById("save").onclick = async () => {
+  const btn = document.getElementById("save");
   const st = document.getElementById("st");
+  btn.disabled = true;
   st.textContent = t.saving;
   try {
     const r = await fetch("` + *basePath + `/save", {method: "POST"});
-    const j = await r.json().catch(() => ({}));
     if (!r.ok) {
-      st.textContent = t.saveFail + (j.error || "");
+      const j = await r.json().catch(() => ({}));
+      st.textContent = t.saveFail + (j.error || r.status);
       return;
     }
-    st.textContent = t.savedServer + (j.name || "");
+    const cd = r.headers.get("Content-Disposition") || "";
+    const m = cd.match(/filename="([^"]+)"/);
+    const name = m ? m[1] : "clip.mp4";
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    st.textContent = t.downloaded + name;
   } catch (e) {
     st.textContent = t.saveErr;
+  } finally {
+    btn.disabled = false;
   }
 };
 `

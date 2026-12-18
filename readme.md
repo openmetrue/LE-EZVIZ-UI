@@ -6,7 +6,7 @@ A web interface for EZVIZ cameras that do not expose local RTSP. Built on [LE-EZ
 
 EZVIZ HP2 and similar devices do not provide a local RTSP endpoint. Live video is available only through the official mobile application. Time from launching the app to a usable frame is ~15 seconds: splash screen, device list, then a second confirmation to start viewing.
 
-Extraction of the media stream from the EZVIZ cloud API is implemented in [LE-EZVIZ-VS](https://github.com/LethalEthan/LE-EZVIZ-VS) (LethalEthan). This repository adds the `ezvizd` daemon (`web/`): on-demand Live as HEVC over HTTP fMP4, site authentication, server-side clips (Save → Videos), and battery history.
+Extraction of the media stream from the EZVIZ cloud API is implemented in [LE-EZVIZ-VS](https://github.com/LethalEthan/LE-EZVIZ-VS) (LethalEthan). This repository adds the `ezvizd` daemon (`web/`): on-demand Live as HEVC over HTTP fMP4, account sign-in, clip downloads (Save → straight to your device), and battery history.
 
 ![Live player demo](demo.gif)
 
@@ -34,7 +34,7 @@ Publishing a build: tag and push (`git tag vX.Y.Z && git push origin vX.Y.Z`). T
 ### Notes
 
 - Live is HEVC over HTTP fMP4 (no HLS, no WebRTC), played with MediaSource.
-- Save keeps the clip on the server; the Videos tab plays, downloads and deletes them. Oldest clips are pruned past ~2 GB / 200 files.
+- Save remuxes the ring buffer (from stream start, up to `-ring` seconds) into a full-res MP4 and downloads it straight to the device. Nothing is kept on the server.
 - Bridge supports **MPEG-PS only** (HP2 and similar); RTP payload decode is not used — use upstream LE-EZVIZ-VS for RTP-only models.
 - Stream-client patches are listed in [`web/README.md`](web/README.md); the rest of the repository root is upstream.
 

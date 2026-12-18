@@ -123,13 +123,13 @@ func TestLiveSampleBytesSkipsParamSets(t *testing.T) {
 	}
 }
 
-func TestLiveSaveStoresOnServer(t *testing.T) {
+func TestLiveSaveDownloadsToBrowser(t *testing.T) {
 	js := liveSaveJS()
 	if !strings.Contains(js, "/save") || !strings.Contains(js, `method: "POST"`) {
-		t.Fatal("save should POST the clip to the server")
+		t.Fatal("save should POST to the server")
 	}
-	if strings.Contains(js, "createObjectURL") || strings.Contains(js, ".download") {
-		t.Fatal("save must not download the clip to the browser any more")
+	if !strings.Contains(js, "a.download") || !strings.Contains(js, "createObjectURL") {
+		t.Fatal("save must hand the clip to the browser as a download")
 	}
 	if strings.Contains(js, "iframe") {
 		t.Fatal("hidden iframe downloads break Save on Safari")

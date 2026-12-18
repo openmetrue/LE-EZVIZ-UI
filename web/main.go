@@ -18,6 +18,7 @@ var (
 	bridgePath = flag.String("bridge", "/opt/ezvizd/le-ezviz-vs", "path to the le-ezviz-vs bridge")
 	basePath   = flag.String("base", "/ezviz", "URL prefix behind nginx")
 	idleSec    = flag.Int("idle", 10, "seconds without viewers before the stream stops")
+	ringSec    = flag.Int("ring", 180, "seconds of live MPEG-PS kept in RAM for Save")
 	streamer   *Streamer
 )
 
@@ -29,6 +30,7 @@ func main() {
 		return
 	}
 	idleTimeout = time.Duration(*idleSec) * time.Second
+	ringKeep = time.Duration(*ringSec) * time.Second
 	if err := loadConfig(); err != nil {
 		log.Fatalf("config: %v", err)
 	}
@@ -62,10 +64,6 @@ func main() {
 	mux.Handle(b+"/static/", http.StripPrefix(b+"/static/", staticHandler()))
 	mux.HandleFunc(b+"/live", auth(handleLive))
 	mux.HandleFunc(b+"/save", auth(handleSave))
-	mux.HandleFunc(b+"/recordings", auth(handleRecordings))
-	mux.HandleFunc(b+"/recordings/delete", auth(handleRecordingDelete))
-	mux.HandleFunc(b+"/rec/", auth(handleRecordingFile))
-	mux.HandleFunc(b+"/api/recordings", auth(handleRecordingsAPI))
 	mux.HandleFunc(b+"/api/status", auth(handleStatus))
 	mux.HandleFunc(b+"/api/version", auth(handleVersionAPI))
 	mux.HandleFunc(b+"/api/update", auth(handleUpdateAPI))

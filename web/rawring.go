@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const ringKeep = 180 * time.Second
+var ringKeep = 180 * time.Second // -ring flag overrides
 
 // rawRing keeps ~ringKeep of the camera MPEG-PS (HEVC 1080p) for Save.
 type rawChunk struct {
