@@ -131,10 +131,13 @@ func securityHeaders(w http.ResponseWriter) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	// Pages use inline scripts/styles; keep everything else same-origin and
-	// unframeable. form-action 'self' blunts phishing-style form redirects.
+	// unframeable. media-src must allow blob: — the Live player attaches a
+	// MediaSource blob to <video>. form-action 'self' blunts phishing-style
+	// form redirects.
 	w.Header().Set("Content-Security-Policy",
 		"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "+
-			"img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+			"img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; "+
+			"frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 }
 
 func auth(next http.HandlerFunc) http.HandlerFunc {
