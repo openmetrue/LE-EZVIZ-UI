@@ -163,64 +163,167 @@ func regionOptions(current string) string {
 	return b.String()
 }
 
+// --- Sign-in screen ------------------------------------------------------
+// One and only entry page: a plain dark sign-in card carrying no third-party
+// name, logo or links. There is no separate site password — credentials are
+// checked against the locally stored camera account. Until an account is
+// bound, the first sign-in attempt binds the typed account (nothing on the
+// page reveals that). Wrong credentials get a generic error. Typed values
+// are compared through hashes only; they are never logged.
+
+var decoyEN = map[string]string{
+	"signin":    "Sign in",
+	"subtitle":  "Sign in to your account",
+	"email":     "Email address",
+	"password":  "Password",
+	"submit":    "Sign In",
+	"err":       "Incorrect email or password",
+	"ratelimit": "Too many attempts. Please try again later.",
+	"short":     "Password must be at least 8 characters",
+}
+
+var decoyRU = map[string]string{
+	"signin":    "Вход",
+	"subtitle":  "Войдите в аккаунт",
+	"email":     "Электронная почта",
+	"password":  "Пароль",
+	"submit":    "Войти",
+	"err":       "Неверный email или пароль",
+	"ratelimit": "Слишком много попыток. Повторите попытку позже.",
+	"short":     "Пароль должен быть не короче 8 символов",
+}
+
+func decoyLang(r *http.Request) string {
+	if strings.HasPrefix(langOf(r), "ru") {
+		return "ru"
+	}
+	return "en"
+}
+
+func decoyT(r *http.Request, key string) string {
+	m := decoyEN
+	if decoyLang(r) == "ru" {
+		m = decoyRU
+	}
+	return m[key]
+}
+
+// decoyLangPicker is the small EN/РУС selector in the corner of the page.
+// It reuses the public /lang endpoint (sets the cookie, redirects back).
+func decoyLangPicker(r *http.Request) string {
+	cur := decoyLang(r)
+	sel := func(code, name string) string {
+		s := ""
+		if code == cur {
+			s = " selected"
+		}
+		return `<option value="` + code + `" ` + s + `>` + name + `</option>`
+	}
+	return `<form class="lang" method="get" action="` + *basePath + `/lang">` +
+		`<select name="l" aria-label="Language" onchange="this.form.submit()">` +
+		sel("en", "English") + sel("ru", "Русский") +
+		`</select><input type="hidden" name="next" value="` + *basePath + `/login"></form>`
+}
+
+// decoyPage renders the standalone sign-in screen. It deliberately bypasses
+// the app template (app name, tabs), shows no vendor branding, and asks
+// crawlers to stay away: this page must never be reachable by accident.
+func decoyPage(w http.ResponseWriter, r *http.Request, errHTML, body string) {
+	esc := template.HTMLEscapeString
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+	fmt.Fprintf(w, `<!doctype html>
+<html lang="%s"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="color-scheme" content="dark">
+<title>%s</title>
+<style>
+  * { box-sizing:border-box; }
+  body { font-family:"Helvetica Neue",Helvetica,Arial,sans-serif; margin:0; min-height:100vh;
+         background:#0e1015; color:#e8eaed;
+         display:flex; align-items:center; justify-content:center; }
+  .lang { position:fixed; top:14px; right:16px; margin:0; }
+  .lang select { background:#161a22; color:#9aa4b2; border:1px solid #2a3038; border-radius:6px;
+                 padding:4px 8px; font-size:12px; width:auto; }
+  .box { width:100%%; max-width:380px; background:#171b24; border:1px solid #262c38; border-radius:14px;
+         box-shadow:0 14px 44px rgba(0,0,0,.45); padding:36px 32px 30px; margin:16px; }
+  h1 { font-size:15px; font-weight:500; text-align:center; color:#9aa4b2; margin:0 0 24px; }
+  label { display:block; font-size:13px; color:#8b93a1; margin:12px 0 5px; }
+  input { width:100%%; padding:11px 12px; font-size:14px; border:1px solid #2a3038; border-radius:8px;
+          outline:none; background:#12151d; color:#e8eaed; }
+  input:focus { border-color:#4f9cff; }
+  button { width:100%%; margin-top:22px; padding:12px; font-size:15px; font-weight:600;
+           color:#fff; background:#1a73ff; border:0; border-radius:8px; cursor:pointer; }
+  button:hover { background:#1663dd; }
+  .err { color:#f26d6d; font-size:13px; text-align:center; margin:14px 0 0; }
+</style></head><body>
+%s
+<div class="box">
+  <h1>%s</h1>%s%s
+</div></body></html>`,
+		decoyLang(r), esc(decoyT(r, "signin")), decoyLangPicker(r), esc(decoyT(r, "subtitle")), errHTML, body)
+}
+
+func decoyErr(text string) string {
+	return `<p class="err">` + template.HTMLEscapeString(text) + `</p>`
+}
+
+// handleInit keeps old bookmarks working; the entry point is /login.
 func handleInit(w http.ResponseWriter, r *http.Request) {
-	if cfgCopy().PasswordHash != "" {
-		http.Redirect(w, r, *basePath+"/login", http.StatusSeeOther)
+	http.Redirect(w, r, *basePath+"/login", http.StatusSeeOther)
+}
+
+func handleLogin(w http.ResponseWriter, r *http.Request) {
+	form := `<form method="post" autocomplete="on">
+<label>` + decoyT(r, "email") + `</label><input name="email" type="email" required autofocus autocomplete="username">
+<label>` + decoyT(r, "password") + `</label><input name="password" type="password" required autocomplete="current-password">
+<button>` + decoyT(r, "submit") + `</button></form>`
+	if r.Method != http.MethodPost {
+		decoyPage(w, r, "", form)
 		return
 	}
-	lang := langOf(r)
-	esc := template.HTMLEscapeString
-	form := `<form method="post"><label>` + esc(T(lang, "init.password")) + `</label><input type="password" name="password" minlength="8" required autofocus><button>` + esc(T(lang, "init.save")) + `</button></form>`
-	if r.Method == http.MethodPost {
-		pw := r.FormValue("password")
-		if len(pw) < 8 {
-			render(w, r, T(lang, "init.title"), langBar(r)+`<h1>`+esc(T(lang, "init.title"))+`</h1><p class="err">`+esc(T(lang, "init.min8"))+`</p>`+form)
+	ip := clientIP(r)
+	if !loginAllowed(ip) {
+		decoyPage(w, r, decoyErr(decoyT(r, "ratelimit")), form)
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
+	pw := r.FormValue("password")
+	c := cfgCopy()
+	if !hasEzvizCreds(c) || c.SessionSecret == "" {
+		// First run: this sign-in doubles as binding, silently.
+		if !strings.Contains(email, "@") || len(pw) < 8 {
+			loginFailed(ip)
+			decoyPage(w, r, decoyErr(decoyT(r, "short")), form)
 			return
 		}
 		err := updateCfg(func(c *Config) error {
-			hash, err := bcryptHash(pw)
-			if err != nil {
-				return err
+			c.Email = email
+			c.Password = pw
+			if c.Region == "" {
+				c.Region = "Russia"
 			}
-			c.PasswordHash = hash
 			c.SessionSecret = randomHex(32)
 			return nil
 		})
 		if err != nil {
-			render(w, r, T(lang, "error"), `<p class="err">`+esc(err.Error())+`</p>`)
+			decoyPage(w, r, decoyErr(err.Error()), form)
 			return
 		}
 		setSession(w)
 		http.Redirect(w, r, *basePath+"/setup", http.StatusSeeOther)
 		return
 	}
-	render(w, r, T(lang, "init.title"), langBar(r)+`<h1>`+esc(T(lang, "init.title"))+`</h1><p class="muted">`+esc(T(lang, "init.hint"))+`</p>`+form)
-}
-
-func handleLogin(w http.ResponseWriter, r *http.Request) {
-	if cfgCopy().PasswordHash == "" {
-		http.Redirect(w, r, *basePath+"/init", http.StatusSeeOther)
+	if ezvizLoginOK(email, pw) {
+		setSession(w)
+		http.Redirect(w, r, *basePath+"/", http.StatusSeeOther)
 		return
 	}
-	lang := langOf(r)
-	esc := template.HTMLEscapeString
-	form := `<form method="post"><label>` + esc(T(lang, "login.password")) + `</label><input type="password" name="password" required autofocus><button>` + esc(T(lang, "login.submit")) + `</button></form>`
-	if r.Method == http.MethodPost {
-		ip := clientIP(r)
-		if !loginAllowed(ip) {
-			render(w, r, T(lang, "login.title"), langBar(r)+`<h1>`+esc(T(lang, "login.title"))+`</h1><p class="err">`+esc(T(lang, "login.ratelimit"))+`</p>`)
-			return
-		}
-		if passwordOK(r.FormValue("password")) {
-			setSession(w)
-			http.Redirect(w, r, *basePath+"/", http.StatusSeeOther)
-			return
-		}
-		loginFailed(ip)
-		render(w, r, T(lang, "login.title"), langBar(r)+`<h1>`+esc(T(lang, "login.title"))+`</h1><p class="err">`+esc(T(lang, "login.wrong"))+`</p>`+form)
-		return
-	}
-	render(w, r, T(lang, "login.title"), langBar(r)+`<h1>`+esc(T(lang, "login.title"))+`</h1>`+form)
+	loginFailed(ip)
+	decoyPage(w, r, decoyErr(decoyT(r, "err")), form)
 }
 
 func handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -239,11 +342,9 @@ func setupFold(id, title, inner string, open bool) string {
 func handleSetup(w http.ResponseWriter, r *http.Request) {
 	lang := langOf(r)
 	esc := template.HTMLEscapeString
-	ezvizMsg, streamMsg, pwMsg := "", "", ""
+	ezvizMsg, streamMsg := "", ""
 	if r.Method == http.MethodPost {
 		switch r.FormValue("form") {
-		case "sitepw":
-			pwMsg = changeSitePassword(r, lang)
 		case "stream":
 			streamMsg = changeStreamMode(r, lang)
 		case "update":
@@ -310,13 +411,6 @@ func handleSetup(w http.ResponseWriter, r *http.Request) {
 <p class="muted">`+esc(T(lang, "setup.devicesHint"))+`</p>
 <button>`+esc(T(lang, "setup.save"))+`</button>
 </form>`+ezvizMsg, ezvizMsg != "" || strings.TrimSpace(c.Email) == "")+`
-`+setupFold("sitepw", esc(T(lang, "setup.sitepw")), `<form method="post" autocomplete="off">
-<input type="hidden" name="form" value="sitepw">
-<label>`+esc(T(lang, "setup.current"))+`</label><input name="current" type="password" required autocomplete="new-password">
-<label>`+esc(T(lang, "setup.new"))+`</label><input name="new" type="password" minlength="8" required autocomplete="new-password">
-<label>`+esc(T(lang, "setup.repeat"))+`</label><input name="repeat" type="password" minlength="8" required autocomplete="new-password">
-<button>`+esc(T(lang, "setup.change"))+`</button>
-</form>`+pwMsg, pwMsg != "")+`
 <script>
 document.querySelectorAll("details.fold").forEach((d) => {
   const sync = () => {
@@ -427,31 +521,6 @@ btn.addEventListener("click", async () => {
   setBusy(false);
 });
 </script>`)
-}
-
-func changeSitePassword(r *http.Request, lang string) string {
-	esc := template.HTMLEscapeString
-	cur, nw, repeat := r.FormValue("current"), r.FormValue("new"), r.FormValue("repeat")
-	if !passwordOK(cur) {
-		return `<p class="err">` + esc(T(lang, "setup.pwBad")) + `</p>`
-	}
-	if len(nw) < 8 {
-		return `<p class="err">` + esc(T(lang, "setup.pwShort")) + `</p>`
-	}
-	if nw != repeat {
-		return `<p class="err">` + esc(T(lang, "setup.pwMismatch")) + `</p>`
-	}
-	hash, err := bcryptHash(nw)
-	if err != nil {
-		return `<p class="err">` + esc(err.Error()) + `</p>`
-	}
-	if err := updateCfg(func(c *Config) error {
-		c.PasswordHash = hash
-		return nil
-	}); err != nil {
-		return `<p class="err">` + esc(err.Error()) + `</p>`
-	}
-	return `<p class="ok">` + esc(T(lang, "setup.pwOk")) + `</p>`
 }
 
 func segForm(action, formName, field, value, label string, on bool) string {

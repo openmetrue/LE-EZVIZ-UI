@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/crypto/bcrypt"
 )
 
 const sessionTTL = 365 * 24 * time.Hour
@@ -23,6 +21,9 @@ func sessionValue(expiry time.Time) string {
 }
 
 func validSession(r *http.Request) bool {
+	if cfgCopy().SessionSecret == "" {
+		return false // no account bound yet; nothing is authorized
+	}
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return false
@@ -82,13 +83,20 @@ func loginFailed(ip string) {
 	loginFails[ip] = append(loginFails[ip], time.Now())
 }
 
-func passwordOK(pw string) bool {
-	return bcrypt.CompareHashAndPassword([]byte(cfgCopy().PasswordHash), []byte(pw)) == nil
-}
-
-func bcryptHash(pw string) (string, error) {
-	b, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
-	return string(b), err
+// ezvizLoginOK authenticates the site login with the stored EZVIZ account:
+// there is no separate site password. The entered pair is compared through
+// SHA-256 digests (length- and content-independent compare) and is never
+// logged or stored anywhere.
+func ezvizLoginOK(email, password string) bool {
+	c := cfgCopy()
+	if !hasEzvizCreds(c) {
+		return false
+	}
+	gotEmail := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
+	wantEmail := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(c.Email))))
+	gotPw := sha256.Sum256([]byte(password))
+	wantPw := sha256.Sum256([]byte(c.Password))
+	return hmac.Equal(gotEmail[:], wantEmail[:]) && hmac.Equal(gotPw[:], wantPw[:])
 }
 
 func clientIP(r *http.Request) string {

@@ -32,17 +32,17 @@ func TestSetupFoldsHidePasswordForms(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("status=%d", rec.Code)
 	}
-	if !strings.Contains(body, `id="ezviz"`) || !strings.Contains(body, `id="sitepw"`) {
-		t.Fatal("setup must wrap EZVIZ and site password in folds")
+	if !strings.Contains(body, `id="ezviz"`) {
+		t.Fatal("setup must wrap the EZVIZ account in a fold")
+	}
+	if strings.Contains(body, `id="sitepw"`) {
+		t.Fatal("site password was removed; login uses the EZVIZ account")
 	}
 	if !strings.Contains(body, `<details class="fold`) {
 		t.Fatal("folds should be details.fold")
 	}
 	if strings.Contains(body, `id="ezviz" open`) {
 		t.Fatal("configured EZVIZ account should start collapsed")
-	}
-	if strings.Contains(body, `id="sitepw" open`) {
-		t.Fatal("site password should start collapsed")
 	}
 	if !strings.Contains(body, `autocomplete="new-password"`) {
 		t.Fatal("password fields should not look like a login form to Safari")

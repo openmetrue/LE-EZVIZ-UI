@@ -10,7 +10,7 @@ import (
 )
 
 type Config struct {
-	PasswordHash   string `json:"password_hash"`  // bcrypt of the site password; empty = first run
+	PasswordHash   string `json:"password_hash"` // deprecated: login now uses the EZVIZ account
 	SessionSecret  string `json:"session_secret"` // hex, HMAC key for session cookies
 	Email          string `json:"email"`
 	Password       string `json:"password"`

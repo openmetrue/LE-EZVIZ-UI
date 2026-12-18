@@ -2,7 +2,7 @@
 
 Web UI for EZVIZ cameras, built on **[LE-EZVIZ-VS](https://github.com/LethalEthan/LE-EZVIZ-VS)**. This `web/` directory is a separate Go module so `go build ./...` at the repository root still builds only the original stream client. The daemon binary is still **`ezvizd`**.
 
-[LE-EZVIZ-VS](https://github.com/LethalEthan/LE-EZVIZ-VS) is the cloud stream client: it logs into EZVIZ, talks to VTM/VTDU, and writes the raw MPEG-PS feed. **`ezvizd`** turns that feed into low-latency HEVC over HTTP fMP4, with a site password, server-side clips (Videos tab), and a battery chart.
+[LE-EZVIZ-VS](https://github.com/LethalEthan/LE-EZVIZ-VS) is the cloud stream client: it logs into EZVIZ, talks to VTM/VTDU, and writes the raw MPEG-PS feed. **`ezvizd`** turns that feed into low-latency HEVC over HTTP fMP4, with a brandless sign-in page (login = your EZVIZ account credentials, no separate site password), server-side clips (Videos tab), and a battery chart.
 
 It is aimed at cameras with **no local RTSP** (HP2 and others). The camera sleeps until someone opens the page; the stream stops ~10s after the last viewer.
 
@@ -29,7 +29,7 @@ This daemon is MIT. The stream client at the repo root stays LGPL-2.1 (upstream 
 | Path | What |
 |------|------|
 | `/` (repo root) | Fork of [LE-EZVIZ-VS](https://github.com/LethalEthan/LE-EZVIZ-VS), focused on MPEG-PS. Flags used by ezvizd: `-out`, `-idleWait`, `-maxStreamTime`, `-statusOnly`, env credentials. |
-| `web/` | Sources for the **`ezvizd`** daemon — site password, clips on disk, battery history, logs. Live is gomedia MPEG-PS → HEVC → mp4ff CMAF fMP4 over HTTP, played with MediaSource. |
+| `web/` | Sources for the **`ezvizd`** daemon — EZVIZ-account sign-in, clips on disk, battery history, logs. Live is gomedia MPEG-PS → HEVC → mp4ff CMAF fMP4 over HTTP, played with MediaSource. |
 | `deploy/` | Example `systemd` unit and nginx snippet. |
 
 Upstream `protocol.md`, `codecs.md`, `encryption.md`, and `.github/workflows/go.yml` are unchanged. The root `readme.md` starts with the LE-EZVIZ-UI story; the rest is still LethalEthan’s original text.
