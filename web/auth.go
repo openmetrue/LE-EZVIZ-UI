@@ -73,7 +73,27 @@ func loginAllowed(ip string) bool {
 			recent = append(recent, t)
 		}
 	}
-	loginFails[ip] = recent
+	if len(recent) == 0 {
+		delete(loginFails, ip)
+	} else {
+		loginFails[ip] = recent
+	}
+	// Distributed guessing can add many keys; drop stale IPs wholesale so
+	// the map cannot grow without bound.
+	if len(loginFails) > 4096 {
+		for k, v := range loginFails {
+			expired := true
+			for _, t := range v {
+				if t.After(cutoff) {
+					expired = false
+					break
+				}
+			}
+			if expired {
+				delete(loginFails, k)
+			}
+		}
+	}
 	return len(recent) < 5
 }
 
@@ -110,6 +130,11 @@ func securityHeaders(w http.ResponseWriter) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	// Pages use inline scripts/styles; keep everything else same-origin and
+	// unframeable. form-action 'self' blunts phishing-style form redirects.
+	w.Header().Set("Content-Security-Policy",
+		"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "+
+			"img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 }
 
 func auth(next http.HandlerFunc) http.HandlerFunc {

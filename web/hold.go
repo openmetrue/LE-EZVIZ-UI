@@ -38,7 +38,7 @@ func (s *Streamer) ensureHold(email, password, serial, region string) error {
 		return err
 	}
 	var errFile *os.File
-	if f, err := os.OpenFile(bridgeErrPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+	if f, err := os.OpenFile(bridgeErrPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		cmd.Stderr = f
 		errFile = f
 	}

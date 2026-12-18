@@ -87,3 +87,19 @@ func TestTagFromReleaseURL(t *testing.T) {
 		t.Fatalf("download path got %s", got)
 	}
 }
+
+func TestValidReleaseTag(t *testing.T) {
+	for _, ok := range []string{"v1.3.3", "v1.0", "v10.20.30-rc1"} {
+		if !validReleaseTag(ok) {
+			t.Errorf("%q should be valid", ok)
+		}
+	}
+	for _, bad := range []string{"", "1.3.3", "v", "latest", "v1.2/../../x", "v1.2;rm -rf /", "v$(id)", "v1.2?x=1", "v" + string(make([]byte, 50))} {
+		if validReleaseTag(bad) {
+			t.Errorf("%q should be rejected", bad)
+		}
+	}
+	if _, err := normalizeReleaseTag("v1.2 && curl evil"); err == nil {
+		t.Fatal("normalizeReleaseTag must reject non-version tags")
+	}
+}

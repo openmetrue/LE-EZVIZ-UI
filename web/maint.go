@@ -49,7 +49,7 @@ func handleMaint(w http.ResponseWriter, r *http.Request) {
 func clearLogFiles() {
 	for _, f := range logFiles() {
 		if f.Path != "" {
-			os.WriteFile(f.Path, nil, 0o644)
+			os.WriteFile(f.Path, nil, 0o600)
 		}
 	}
 	log.Printf("maint: logs cleared")
@@ -80,7 +80,7 @@ func trimLog(path string, max int64) {
 	if _, err := f.ReadAt(tail, st.Size()-max); err != nil {
 		return
 	}
-	if err := os.WriteFile(path, tail, 0o644); err == nil {
+	if err := os.WriteFile(path, tail, 0o600); err == nil {
 		log.Printf("maint: trimmed %s (%d MB → %d MB)", filepath.Base(path), st.Size()>>20, max>>20)
 	}
 }

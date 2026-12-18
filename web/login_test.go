@@ -191,3 +191,32 @@ func TestFirstSignInBindsAccount(t *testing.T) {
 		t.Fatalf("login after binding status=%d, want redirect", rec.Code)
 	}
 }
+
+func TestCredChangeRotatesSessions(t *testing.T) {
+	resetLoginState(t)
+	bindTestAccount(t)
+	orig := streamer
+	streamer = NewStreamer()
+	t.Cleanup(func() { streamer = orig })
+	oldSecret := cfgCopy().SessionSecret
+
+	rec := httptest.NewRecorder()
+	req := postForm("/setup", url.Values{"form": {"ezviz"}, "email": {"cam@example.test"}, "password": {"newsecret"}, "region": {"Russia"}})
+	handleSetup(rec, req)
+	if cfgCopy().SessionSecret == oldSecret {
+		t.Fatal("changing the EZVIZ password must rotate the session secret")
+	}
+	fresh := false
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == sessionCookie && c.Value != "" {
+			fresh = true
+		}
+	}
+	if !fresh {
+		t.Fatal("the acting browser should receive a cookie signed with the new secret")
+	}
+	if cfgCopy().Password != "newsecret" {
+		t.Fatal("credentials should be saved")
+	}
+}
+

@@ -39,7 +39,7 @@ func writeUpdateStatus(phase, target, errStr string) {
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(updateStatusPath(), data, 0o644)
+	_ = os.WriteFile(updateStatusPath(), data, 0o600)
 }
 
 func readUpdateStatus() updateStatusFile {

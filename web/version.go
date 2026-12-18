@@ -118,6 +118,9 @@ func latestReleaseFromRedirect(repo string) (string, error) {
 	if tag == "" {
 		return "", fmt.Errorf("github latest: no tag in Location")
 	}
+	if !validReleaseTag(tag) {
+		return "", fmt.Errorf("github latest: unexpected tag %q", tag)
+	}
 	return tag, nil
 }
 
@@ -158,7 +161,28 @@ func normalizeReleaseTag(s string) (string, error) {
 	if !strings.HasPrefix(tag, "v") {
 		tag = "v" + tag
 	}
+	if !validReleaseTag(tag) {
+		return "", fmt.Errorf("github: unexpected tag %q", tag)
+	}
 	return tag, nil
+}
+
+// validReleaseTag accepts only version-like tags (v1.2.3, v1.3.0-rc1). The
+// tag ends up in download URLs and in a root shell script, so nothing that
+// smells like a path, a query or shell syntax may pass.
+func validReleaseTag(tag string) bool {
+	if len(tag) < 2 || len(tag) > 40 || tag[0] != 'v' {
+		return false
+	}
+	for i, r := range tag {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r == '.':
+		case r == '-' && i > 1:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func tagFromReleaseURL(u string) string {

@@ -350,12 +350,20 @@ func handleSetup(w http.ResponseWriter, r *http.Request) {
 			_ = runUpdateCheck(lang)
 		default:
 			logOn := bridgeLogEnabled()
+			old := cfgCopy()
+			rotated := false
 			err := updateCfg(func(c *Config) error {
 				c.Email = strings.TrimSpace(r.FormValue("email"))
 				c.Password = r.FormValue("password")
 				c.Region = r.FormValue("region")
 				if c.Region == "" {
 					c.Region = "Russia"
+				}
+				if c.Email != old.Email || c.Password != old.Password {
+					// Credentials changed: kill every outstanding session so
+					// a leaked cookie dies with the old password.
+					c.SessionSecret = randomHex(32)
+					rotated = true
 				}
 				if activeSerial(*c) == "" {
 					if s := pickDefaultSerial(c.Email, c.Password, c.Region, logOn); s != "" {
@@ -368,6 +376,9 @@ func handleSetup(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				ezvizMsg = `<p class="err">` + esc(err.Error()) + `</p>`
 			} else {
+				if rotated {
+					setSession(w) // keep this browser signed in on the new secret
+				}
 				streamer.Kick()
 				ezvizMsg = `<p class="ok">` + esc(T(lang, "setup.saved")) + `</p>`
 			}
