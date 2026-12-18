@@ -19,7 +19,7 @@ type statPoint struct {
 	Online  bool  `json:"on"`
 }
 
-const defaultBatteryPollMin = 15
+const defaultBatteryPollMin = 60
 
 var (
 	statsMu        sync.Mutex

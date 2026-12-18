@@ -17,8 +17,8 @@ func TestBatteryPollMinDefault(t *testing.T) {
 	cfgMu.Lock()
 	cfg.BatteryPollMin = 0
 	cfgMu.Unlock()
-	if batteryPollMin() != 15 {
-		t.Fatalf("empty config should default to 15, got %d", batteryPollMin())
+	if batteryPollMin() != 60 {
+		t.Fatalf("empty config should default to 60, got %d", batteryPollMin())
 	}
 	cfgMu.Lock()
 	cfg.BatteryPollMin = 7
@@ -29,8 +29,8 @@ func TestBatteryPollMinDefault(t *testing.T) {
 	cfgMu.Lock()
 	cfg.BatteryPollMin = 1441
 	cfgMu.Unlock()
-	if batteryPollMin() != 15 {
-		t.Fatalf("out of range should default to 15, got %d", batteryPollMin())
+	if batteryPollMin() != 60 {
+		t.Fatalf("out of range should default to 60, got %d", batteryPollMin())
 	}
 	cfgMu.Lock()
 	cfg.BatteryPollMin = 5
