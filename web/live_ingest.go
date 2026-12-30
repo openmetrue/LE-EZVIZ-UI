@@ -9,39 +9,47 @@ import (
 )
 
 // ingestFIFO copies the camera MPEG-PS into the Save ring and demuxes HEVC
-// with gomedia for Live fMP4. No ffmpeg on this path.
+// with gomedia for Live fMP4. No ffmpeg on this path. It returns the number
+// of bytes read from the FIFO so the caller can tell whether the camera ever
+// produced media during the run.
 
-func ingestFIFO(ctx context.Context) {
+func ingestFIFO(ctx context.Context) int64 {
 	live.reset()
 	f, err := os.OpenFile(fifoPath(), os.O_RDONLY, 0)
 	if err != nil {
 		log.Printf("streamer: fifo: %v", err)
-		return
+		return 0
 	}
 	defer f.Close()
 
 	demuxer := newLiveDemuxer()
 	buf := make([]byte, 32<<10)
+	var total int64
 	for {
 		if ctx.Err() != nil {
 			live.flush()
-			return
+			return total
 		}
 		n, err := f.Read(buf)
 		if n > 0 {
+			total += int64(n)
 			rawRingPush(buf[:n])
 			feedPS(&demuxer, buf[:n])
 		}
 		if err != nil {
 			live.flush()
-			return
+			return total
 		}
 	}
 }
 
-func (s *Streamer) runOnce(ctx context.Context, email, password, serial, region string) error {
+// runOnce runs one pipeline attempt and returns its error plus whether the
+// run started but ended without any media, in which case the next attempt
+// should use the short wake-phase backoff.
+func (s *Streamer) runOnce(ctx context.Context, email, password, serial, region string) (error, bool) {
 	if err := s.ensureHold(email, password, serial, region); err != nil {
-		return fmt.Errorf("session: %w", err)
+		s.resetNoMediaRuns() // a session/login failure is not a failed camera wake
+		return fmt.Errorf("session: %w", err), false
 	}
 	rawRingClear()
 
@@ -50,8 +58,9 @@ func (s *Streamer) runOnce(ctx context.Context, email, password, serial, region 
 	holdIn := s.holdIn
 	holdOK := holdIn != nil && s.holdSerial == serial
 	if !holdOK {
+		s.noMediaRuns = 0 // a session problem, not a failed camera wake
 		s.mu.Unlock()
-		return fmt.Errorf("session: hold not ready for %s", serial)
+		return fmt.Errorf("session: hold not ready for %s", serial), false
 	}
 	s.running = true
 	s.restarts++
@@ -63,14 +72,17 @@ func (s *Streamer) runOnce(ctx context.Context, email, password, serial, region 
 	s.mu.Unlock()
 
 	if err := kickHoldStream(holdIn); err != nil {
-		return fmt.Errorf("session kick: %w", err)
+		s.resetNoMediaRuns() // a session problem, not a failed camera wake
+		return fmt.Errorf("session kick: %w", err), false
 	}
 	log.Printf("streamer: started (run #%d)", run)
+	t0 := time.Now()
 
 	done := make(chan struct{})
+	var ingested int64
 	go func() {
 		defer close(done)
-		ingestFIFO(ctx)
+		ingested = ingestFIFO(ctx)
 	}()
 	go func(run int, t0 time.Time) {
 		if waitForMedia(20 * time.Second) {
@@ -88,18 +100,21 @@ func (s *Streamer) runOnce(ctx context.Context, email, password, serial, region 
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-	}(run, time.Now())
+	}(run, t0)
 
 	select {
 	case <-ctx.Done():
 		signalHold(hold)
 		<-done
-		return nil
+		s.noteRunEnd(run, t0, ingested, nil)
+		return nil, false
 	case <-done:
 		signalHold(hold)
 		if ctx.Err() != nil {
-			return nil
+			s.noteRunEnd(run, t0, ingested, nil)
+			return nil, false
 		}
-		return fmt.Errorf("pipeline exited")
+		err := fmt.Errorf("pipeline exited")
+		return err, s.noteRunEnd(run, t0, ingested, err)
 	}
 }
