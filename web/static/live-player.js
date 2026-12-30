@@ -19,6 +19,40 @@
   const LIVE_MAX_RATE = 1.15;
   const LIVE_ATTACH_WAIT = 1500;  // start even if the edge marker never arrives
 
+  // Failure handling for /live attempts. The camera can take 10–15+ s to wake
+  // (sometimes the first wake attempt fails), and the EZVIZ cloud cuts an
+  // established stream every ~170–180 s. A cut of a stream that played fine is
+  // normal and reconnects almost immediately; only failed-in-a-row attempts
+  // (no fragment at all, or a drop less than FAST_DROP_MIN after media started)
+  // count as a streak and back off.
+  const FIRST_MEDIA_TIMEOUT = 27000; // no useful fragment after open → wake failure
+  const STALL_TIMEOUT = 20000;      // silence mid-stream → dead connection
+  const SOURCEOPEN_TIMEOUT = 10000; // MediaSource never opens → attempt failure
+  const WATCHDOG_TICK = 5000;       // watchdog check interval
+  const WAKE_RETRIES = 3;           // auto reopen attempts without a single fragment
+  const WAKE_DELAYS = [5000, 10000, 15000];
+  const REOPEN_FAST = 1500;         // stream played fine → reopen almost immediately
+  const FAST_DROP_MIN = 10000;      // a drop sooner than this after media = anomalous
+  const ANOMALY_RETRIES = 8;        // consecutive too-quick drops → give up
+  const REOPEN_BACKOFF = 1000;      // base delay of the anomalous streak backoff
+  const REOPEN_BACKOFF_MAX = 30000;
+
+  // Statuses the page template does not pass yet: picked by the page language.
+  const TEXT = {
+    en: {
+      waking: "Camera is waking up — no video yet…",
+      retry: "Retry",
+      videoFail: "Could not get video from the camera.",
+      serverError: "Server error…",
+    },
+    ru: {
+      waking: "Камера просыпается — нет видеосигнала…",
+      retry: "Повторить",
+      videoFail: "Не удалось получить видео от камеры.",
+      serverError: "Ошибка сервера…",
+    },
+  };
+
   function qs(token) {
     return token ? ("?token=" + encodeURIComponent(token)) : "";
   }
@@ -94,14 +128,26 @@
     this.needFresh = false;
     this.abort = null;
     this.objectURL = "";
+    this.reopenTimer = 0;
+    this.watchdogTimer = 0;
+    this.attemptStart = 0;
+    this.attemptMedia = false;
+    this.lastDataAt = 0;
+    this.failStreak = 0;
+    this.fatal = false;
+    this.retryBtn = null;
   }
 
   LivePlayer.prototype.start = function (opts) {
+    if (this.running) return this;
     opts = opts || {};
     this.base = opts.base || "";
     this.token = opts.token || "";
     this.strings = opts.strings || {};
     this.running = true;
+    // #st renders empty in the page template: show the waiting status right
+    // away instead of an empty line until the first attempt speaks up.
+    this.setStatus(this.strings.waiting || "Waiting for camera…");
     const self = this;
     document.addEventListener("visibilitychange", function () {
       const v = document.getElementById("v");
@@ -121,6 +167,9 @@
     this.running = false;
     this.gen++;
     if (this.loopTimer) clearTimeout(this.loopTimer);
+    this.fatal = false;
+    this.failStreak = 0;
+    this.hideRetry();
     this.closeLive();
   };
 
@@ -128,6 +177,9 @@
     this.gen++;
     this.playing = false;
     this.needFresh = true;
+    this.fatal = false;
+    this.failStreak = 0;
+    this.hideRetry();
     this.closeLive();
     this.setStatus(this.strings.waiting || "Waiting for camera…");
   };
@@ -180,6 +232,8 @@
     this.busy = false;
     this.playing = false;
     this.liveOn = false;
+    this.clearReopenTimer();
+    this.clearWatchdog();
     if (this.abort) {
       try { this.abort.abort(); } catch (_) {}
       this.abort = null;
@@ -187,6 +241,147 @@
     if (this.objectURL) {
       try { URL.revokeObjectURL(this.objectURL); } catch (_) {}
       this.objectURL = "";
+    }
+  };
+
+  // --- Failure handling / manual retry -------------------------------------
+
+  LivePlayer.prototype.text = function (key, fallback) {
+    if (this.strings && this.strings[key]) return this.strings[key];
+    const lang = ((document.documentElement && document.documentElement.lang) || "").toLowerCase().slice(0, 2);
+    const t = TEXT[lang] || TEXT.en;
+    return t[key] || fallback || "";
+  };
+
+  LivePlayer.prototype.clearReopenTimer = function () {
+    if (this.reopenTimer) { clearTimeout(this.reopenTimer); this.reopenTimer = 0; }
+  };
+
+  LivePlayer.prototype.clearWatchdog = function () {
+    if (this.watchdogTimer) { clearTimeout(this.watchdogTimer); this.watchdogTimer = 0; }
+  };
+
+  LivePlayer.prototype.noteData = function () {
+    this.lastDataAt = Date.now();
+  };
+
+  // A useful (non-init) fragment arrived: this attempt produced video, so the
+  // watchdog switches from the wake budget to the stall budget.
+  LivePlayer.prototype.noteMedia = function () {
+    this.attemptMedia = true;
+    this.noteData();
+    this.hideRetry(); // video flows — the retry button is not needed anymore
+  };
+
+  // /live can be accepted (HTTP 200) while the camera is still asleep and send
+  // nothing, or go silent mid-stream. Abort the attempt so endAttempt can retry
+  // it instead of a silent spinner. Only the current generation may abort.
+  LivePlayer.prototype.armWatchdog = function (gen) {
+    const self = this;
+    this.clearWatchdog();
+    function check() {
+      self.watchdogTimer = 0;
+      if (gen !== self.gen || !self.running) return;
+      const since = self.attemptMedia
+        ? Date.now() - self.lastDataAt
+        : Date.now() - self.attemptStart;
+      const budget = self.attemptMedia ? STALL_TIMEOUT : FIRST_MEDIA_TIMEOUT;
+      if (since > budget) {
+        if (self.abort) { try { self.abort.abort(); } catch (_) {} }
+        return;
+      }
+      self.watchdogTimer = setTimeout(check, WATCHDOG_TICK);
+    }
+    this.watchdogTimer = setTimeout(check, WATCHDOG_TICK);
+  };
+
+  LivePlayer.prototype.scheduleReopen = function (delay) {
+    this.clearReopenTimer();
+    const self = this;
+    const gen = this.gen;
+    this.reopenTimer = setTimeout(function () {
+      self.reopenTimer = 0;
+      if (!self.running || gen !== self.gen) return;
+      self.openLive();
+    }, delay);
+  };
+
+  // One /live attempt ended (stream done, read error, watchdog abort). Classify
+  // it and pick the next step; every path leaves a visible status behind.
+  LivePlayer.prototype.endAttempt = function (httpStatus) {
+    this.closeLive();
+    const now = Date.now();
+    const hadMedia = this.attemptMedia;
+    const lasted = now - this.attemptStart;
+    const freshData = now - this.lastDataAt < STALL_TIMEOUT;
+    if (hadMedia && lasted >= FAST_DROP_MIN && freshData) {
+      // The stream really played for a while — this is the usual cloud cut:
+      // a success resets the failure counter, reconnect almost immediately.
+      this.failStreak = 0;
+      this.setStatus(this.strings.reconnecting || "Reconnecting…");
+      this.scheduleReopen(REOPEN_FAST);
+      return;
+    }
+    this.failStreak++;
+    if (!hadMedia) {
+      if (this.failStreak > WAKE_RETRIES) {
+        this.enterFatal(this.text("videoFail"));
+        return;
+      }
+      this.setStatus(httpStatus >= 500 ? this.text("serverError") : this.text("waking"));
+      // The button appears with the first wake failure and stays through the
+      // wake retries (openLive no longer hides it) — no per-iteration blink.
+      this.showRetry();
+      this.scheduleReopen(WAKE_DELAYS[Math.min(this.failStreak - 1, WAKE_DELAYS.length - 1)]);
+      return;
+    }
+    // Media arrived but the stream died (or went silent) too soon — count it
+    // as part of a failure streak and back off.
+    if (this.failStreak > ANOMALY_RETRIES) {
+      this.enterFatal(this.text("videoFail"));
+      return;
+    }
+    this.setStatus(this.strings.reconnecting || "Reconnecting…");
+    this.scheduleReopen(Math.min(REOPEN_BACKOFF * Math.pow(2, this.failStreak - 1), REOPEN_BACKOFF_MAX));
+  };
+
+  LivePlayer.prototype.enterFatal = function (text) {
+    this.fatal = true;
+    this.closeLive();
+    this.setStatus(text);
+    this.showRetry();
+  };
+
+  LivePlayer.prototype.retry = function () {
+    if (!this.running) return;
+    this.fatal = false;
+    this.failStreak = 0;
+    this.hideRetry(); // hidden on purpose until the new attempt ends
+    // The attempt can take up to FIRST_MEDIA_TIMEOUT: do not leave the old
+    // fatal text on screen while a retry is actually in flight.
+    this.setStatus(this.strings.reconnecting || "Reconnecting…");
+    this.closeLive();
+    this.openLive();
+  };
+
+  LivePlayer.prototype.showRetry = function () {
+    if (this.retryBtn) return;
+    const bar = document.querySelector(".actions");
+    if (!bar) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "textbtn";
+    btn.textContent = this.text("retry");
+    const self = this;
+    btn.onclick = function () { self.retry(); };
+    bar.appendChild(btn);
+    this.retryBtn = btn;
+  };
+
+  LivePlayer.prototype.hideRetry = function () {
+    if (this.retryBtn) {
+      try { this.retryBtn.remove(); } catch (_) {}
+      this.retryBtn = null;
     }
   };
 
@@ -226,7 +421,9 @@
       st = await r.json();
       if (fresh) this.needFresh = false;
     } catch (_) {
-      this.setStatus(this.strings.reconnecting || "Reconnecting…");
+      // With a fatal error the final status and the retry button are shown;
+      // "Reconnecting…" there would promise an auto-retry that never comes.
+      if (!this.fatal) this.setStatus(this.strings.reconnecting || "Reconnecting…");
       return;
     }
     this.setBattery(st.device);
@@ -243,10 +440,12 @@
     }
     if (st.active_serial) this.lastSerial = st.active_serial;
 
-    if (!this.liveOn && !this.busy) {
+    if (!this.liveOn && !this.busy && !this.reopenTimer && !this.fatal) {
       this.openLive();
     }
-    if (!this.playing) {
+    // While an attempt is in flight its own status (waking / reconnecting)
+    // owns the status line — do not overwrite it with "Waiting for camera…".
+    if (!this.playing && !this.busy && !this.liveOn && !this.reopenTimer && !this.fatal) {
       if (st.starting || st.running) {
         this.setStatus(this.strings.waiting || "Waiting for camera…");
       } else {
@@ -261,30 +460,34 @@
     const MS = mediaSourceCtor();
     const mime = pickMime(MS, this.codec);
     if (!MS || !mime) {
+      // No browser support will fix itself: stop the 150 ms retry loop.
+      this.fatal = true;
       this.setStatus(this.strings.noRtc || "This browser cannot play HEVC video.");
       return;
     }
     const gen = ++this.gen;
     this.busy = true;
     this.liveOn = true;
+    this.attemptStart = Date.now();
+    this.attemptMedia = false;
+    this.lastDataAt = this.attemptStart;
     const ac = new AbortController();
     this.abort = ac;
     const v = document.getElementById("v");
     this.armVideo(v);
     const liveFetch = fetch(this.url("/live"), { signal: ac.signal, cache: "no-store" });
     const self = this;
+    this.armWatchdog(gen);
 
     try {
       const r = await liveFetch;
       if (gen !== self.gen) return;
       if (r.status === 401) {
-        self.setStatus(self.strings.relogin || "Please sign in again.");
+        self.enterFatal(self.strings.relogin || "Please sign in again.");
         return;
       }
       if (!r.ok || !r.body) {
-        self.setStatus(self.strings.reconnecting || "Reconnecting…");
-        self.busy = false;
-        self.liveOn = false;
+        self.endAttempt(r.status);
         return;
       }
       const stream = { reader: r.body.getReader(), buf: new Uint8Array(0), off: 0 };
@@ -294,15 +497,11 @@
         if (!leftover) break;
       }
       if (gen === self.gen) {
-        self.busy = false;
-        self.liveOn = false;
-        self.playing = false;
+        self.endAttempt();
       }
     } catch (_) {
       if (gen !== self.gen) return;
-      self.busy = false;
-      self.liveOn = false;
-      self.playing = false;
+      self.endAttempt();
     }
   };
 
@@ -315,8 +514,9 @@
     v.srcObject = null;
     v.src = self.objectURL;
     await new Promise(function (resolve, reject) {
-      ms.addEventListener("sourceopen", function () { resolve(); }, { once: true });
-      ms.addEventListener("error", function () { reject(new Error("mse")); }, { once: true });
+      const to = setTimeout(function () { reject(new Error("sourceopen timeout")); }, SOURCEOPEN_TIMEOUT);
+      ms.addEventListener("sourceopen", function () { clearTimeout(to); resolve(); }, { once: true });
+      ms.addEventListener("error", function () { clearTimeout(to); reject(new Error("mse")); }, { once: true });
     });
     if (gen !== self.gen) return null;
     try { ms.duration = Infinity; } catch (_) {}
@@ -342,12 +542,13 @@
     return frag;
   }
 
-  async function readFrag(stream) {
+  async function readFrag(stream, onData) {
     while (true) {
       const frag = nextFragFromBuf(stream);
       if (frag) return frag;
       const next = await stream.reader.read();
       if (next.done) return null;
+      if (onData) onData();
       compactStream(stream);
       const chunk = next.value;
       const merged = new Uint8Array(stream.buf.length + chunk.length);
@@ -488,28 +689,34 @@
     if (first && first.length) {
       queue.push(first);
       if (!isInitSeg(first)) {
+        self.noteMedia();
         sawMedia = true;
         armAttachWait();
       }
       flush();
     }
 
-    while (true) {
-      if (gen !== self.gen) { releaseTimers(); return null; }
-      const frag = await readFrag(stream);
-      if (!frag) { releaseTimers(); return null; }
-      if (isLiveEdge(frag)) {
-        backlogComplete = true;
-        maybeGoLive();
-        continue;
+    try {
+      while (true) {
+        if (gen !== self.gen) { releaseTimers(); return null; }
+        const frag = await readFrag(stream, function () { self.noteData(); });
+        if (!frag) { releaseTimers(); return null; }
+        if (isLiveEdge(frag)) {
+          backlogComplete = true;
+          maybeGoLive();
+          continue;
+        }
+        if (isInitSeg(frag) && sawMedia) { releaseTimers(); return frag; }
+        queue.push(frag);
+        if (!isInitSeg(frag)) {
+          self.noteMedia();
+          sawMedia = true;
+          armAttachWait();
+        }
+        flush();
       }
-      if (isInitSeg(frag) && sawMedia) { releaseTimers(); return frag; }
-      queue.push(frag);
-      if (!isInitSeg(frag)) {
-        sawMedia = true;
-        armAttachWait();
-      }
-      flush();
+    } finally {
+      releaseTimers();
     }
   }
 
